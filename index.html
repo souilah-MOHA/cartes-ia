@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cartes IA : transformer un cours en questions de révision</title>
+<meta name="description" content="Une IA transforme ton cours en cartes, puis l'application te les repose au bon moment.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@600&display=swap">
+<style>
+:root{--fond:#f3f6f5;--carte:#fff;--encre:#12263a;--doux:#4d6072;--trait:#c3cfd3;--fort:#c2410c;--surfort:#fff;--bon:#17703f;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--fond:#0e1a26;--carte:#152535;--encre:#e8eef1;--doux:#a5b5c1;--trait:#31465a;--fort:#ff8a4c;--surfort:#14202c;--bon:#6fd39b;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--fond);color:var(--encre);font:1rem/1.55 Barlow,"Segoe UI",sans-serif}
+.cadre{max-width:72rem;margin:auto;padding:1.25rem}
+h1,h2,h3{font-family:"Barlow Condensed",Barlow,"Segoe UI",sans-serif;font-weight:600;line-height:1.12;margin:0;text-wrap:balance}
+h1{font-size:clamp(2rem,5vw,3rem)}h2{font-size:1.5rem;margin-bottom:.6rem}
+p{margin:.5rem 0;max-width:65ch}.doux{color:var(--doux)}
+a{color:inherit;text-decoration-color:var(--fort);text-underline-offset:.2em}
+.carte{background:var(--carte);border:1px solid var(--trait);padding:1.1rem;min-width:0}
+button,.b{font:inherit;font-weight:500;color:var(--encre);background:var(--carte);border:1px solid var(--trait);padding:.5rem .85rem;cursor:pointer;min-height:2.6rem}
+button:hover{border-color:var(--fort)}button.fort{background:var(--fort);border-color:var(--fort);color:var(--surfort)}
+:focus-visible{outline:3px solid var(--fort);outline-offset:2px}
+input,select,textarea{font:inherit;color:var(--encre);background:var(--fond);border:1px solid var(--trait);padding:.5rem;width:100%;min-width:0}
+input[type=range]{padding:0;accent-color:var(--fort);background:none;border:0}
+label{display:block;font-weight:500;margin:.6rem 0 .2rem}
+.rang{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+[hidden]{display:none!important}
+.grille{display:grid;grid-template-columns:1fr 1fr;gap:1.25rem;margin-top:1.25rem;align-items:start}
+.jeu{min-height:24rem;display:flex;flex-direction:column}
+.q{font-size:1.45rem;line-height:1.35;font-weight:500;white-space:pre-wrap;overflow-wrap:anywhere;margin:1rem 0}
+.r{font-size:1.15rem;border-top:1px solid var(--trait);padding-top:1rem;white-space:pre-wrap;overflow-wrap:anywhere}
+.bas{margin-top:auto;padding-top:1.2rem}.bas button{flex:1}
+.carte-l{padding:.6rem 0;border-top:1px solid var(--trait);display:grid;grid-template-columns:1fr auto;gap:.6rem;align-items:center;overflow-wrap:anywhere}
+textarea{resize:vertical}
+@media(max-width:56rem){.grille{grid-template-columns:1fr}.jeu{order:-1}}
+</style>
+</head>
+<body>
+<div class="cadre">
+  <h1>Ton cours devient des questions</h1>
+  <p class="doux">Une IA prépare les cartes. L'application te repose souvent celles que tu oublies, et rarement celles que tu sais.</p>
+  <div class="grille">
+    <section class="carte">
+      <h2>Ajouter des cartes</h2>
+      <label for="cours">1. Colle une partie de ton cours</label>
+      <textarea id="cours" rows="6"></textarea>
+      <label for="nb">Nombre de cartes</label>
+      <select id="nb"><option>5</option><option selected>10</option><option>20</option></select>
+      <p style="font-weight:500">2. Choisis ton IA : la demande est copiée, colle-la et envoie.</p>
+      <div class="rang"><button class="fort" data-ia="https://claude.ai/new">Claude</button><button class="fort" data-ia="https://chatgpt.com/">ChatGPT</button><button class="fort" data-ia="https://gemini.google.com/app">Gemini</button><button data-ia="">Copier seulement</button></div>
+      <label for="rep" style="margin-top:1rem">3. Colle la réponse, ou écris tes cartes toi-même</label>
+      <textarea id="rep" rows="5" placeholder="Q: Quelle est l'unité de la résistance ?&#10;R: L'ohm"></textarea>
+      <button id="ajouter" class="fort" style="margin-top:.6rem">Ajouter les cartes</button>
+      <p id="msg" role="status"></p>
+    </section>
+    <section class="carte jeu" id="jeu" aria-live="polite"></section>
+  </div>
+  <details class="carte" style="margin-top:1.25rem"><summary style="cursor:pointer;font-weight:500">Toutes mes cartes (<span id="total"></span>)</summary>
+    <div class="rang" style="margin:.8rem 0"><button id="sauver">Enregistrer dans un fichier</button><button id="ouvrir">Ouvrir un fichier</button><input id="fichier" type="file" accept=".json" hidden></div>
+    <div id="liste"></div>
+  </details>
+  <p class="doux">Tes cartes restent dans ce navigateur. Ton cours est envoyé seulement à l'IA que tu choisis. Relis les réponses : une IA peut se tromper.</p>
+</div>
+<script>
+'use strict';
+const $ = i => document.getElementById(i);
+const mk = (t, p = {}, ...e) => { const x = Object.assign(document.createElement(t), p); x.append(...e); return x; };
+const CLE = 'cartes-ia:v1', JOURS = [0, 1, 3, 7, 16, 35]; // attente selon le niveau (méthode de Leitner)
+let cartes = [], file = [], montre = false;
+
+/* Numéro du jour local : une carte « demain » revient au changement de date. */
+const jour = () => { const d = new Date(); return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5); };
+const valide = c => c && typeof c.q === 'string' && typeof c.r === 'string' && c.q.trim() && Number.isInteger(c.n) && c.n >= 0 && c.n < JOURS.length && Number.isInteger(c.d);
+function sauver() { try { localStorage.setItem(CLE, JSON.stringify(cartes)); } catch (e) { dire('Ce navigateur ne garde pas les cartes. Enregistre-les dans un fichier.'); } }
+function dire(t) { $('msg').textContent = t; }
+
+function demande(cours, nb) {
+  return `Crée ${nb} cartes de révision en français à partir du cours placé entre les balises.
+
+Règles :
+- Utilise seulement le cours. N'ajoute aucun fait.
+- Une seule idée par carte. Question précise, réponse courte (une ou deux phrases).
+- Pour une formule, donne aussi le sens et l'unité de chaque lettre si le cours les donne.
+- Écris les formules en texte simple, sans LaTeX.
+- Réponds seulement avec ce format, une ligne vide entre les cartes :
+
+Q: la question
+R: la réponse
+
+<cours>
+${cours}
+</cours>`;
+}
+function lire(texte) {
+  const res = [];
+  let c = null, champ = '';
+  for (const brut of texte.split('\n')) {
+    const l = brut.replace(/\*\*|```/g, '').trim(), m = /^(?:[-•*]\s*|\d+[.)]\s*)?(Q|R|Question|R[ée]ponse)\s*\d*\s*:\s*(.*)$/i.exec(l);
+    if (m) {
+      if (/^q/i.test(m[1])) { c = { q: m[2], r: '' }; res.push(c); champ = 'q'; }
+      else if (c) { c.r = m[2]; champ = 'r'; }
+    } else if (l && c) c[champ] += (c[champ] ? '\n' : '') + l;
+    else if (!l && c && c.r) c = null; // une ligne vide termine la carte : le texte final de l'IA est ignoré
+  }
+  return res.filter(x => x.q.trim() && x.r.trim());
+}
+
+function preparer() { file = cartes.filter(c => c.d <= jour()).sort((a, b) => a.n - b.n); montre = false; }
+function noter(bien) {
+  const c = file.shift();
+  c.n = bien ? Math.min(c.n + 1, JOURS.length - 1) : 0;
+  c.d = jour() + JOURS[c.n];
+  if (!bien) file.push(c);
+  montre = false; sauver(); jeu(); liste();
+}
+function jeu() {
+  const j = $('jeu'), c = file[0];
+  j.replaceChildren(mk('h2', { textContent: 'Réviser' }));
+  if (!c) {
+    const suite = cartes.length ? Math.min(...cartes.map(x => x.d)) - jour() : 0;
+    j.append(mk('p', { className: 'q', textContent: cartes.length ? 'C’est fini pour aujourd’hui.' : 'Ajoute un cours pour commencer.' }));
+    if (cartes.length) j.append(mk('p', { className: 'doux', textContent: suite <= 1 ? 'Prochaines cartes : demain.' : `Prochaines cartes : dans ${suite} jours.` }));
+    return;
+  }
+  j.append(mk('p', { className: 'doux', textContent: `${file.length} carte${file.length > 1 ? 's' : ''} à voir` }), mk('p', { className: 'q', textContent: c.q }));
+  const bas = mk('div', { className: 'rang bas' });
+  if (montre) { j.append(mk('p', { className: 'r', textContent: c.r })); bas.append(mk('button', { textContent: 'Je ne savais pas', onclick: () => noter(false) }), mk('button', { className: 'fort', textContent: 'Je savais', onclick: () => noter(true) })); }
+  else bas.append(mk('button', { className: 'fort', textContent: 'Voir la réponse', onclick: () => { montre = true; jeu(); } }));
+  j.append(bas);
+}
+function liste() {
+  $('total').textContent = cartes.length;
+  $('liste').replaceChildren(...cartes.map(c => mk('div', { className: 'carte-l' }, mk('div', {}, mk('b', { textContent: c.q }), mk('div', { className: 'doux', textContent: c.r })), mk('button', { textContent: 'Supprimer', ariaLabel: 'Supprimer : ' + c.q, onclick: () => { cartes = cartes.filter(x => x !== c); file = file.filter(x => x !== c); sauver(); jeu(); liste(); } }))));
+}
+function ajouter(nouvelles) {
+  const deja = new Set(cartes.map(c => c.q.trim().toLowerCase())), bonnes = nouvelles.filter(c => { const k = c.q.trim().toLowerCase(); return !deja.has(k) && deja.add(k); });
+  cartes.push(...bonnes); sauver(); preparer(); jeu(); liste();
+  return bonnes.length;
+}
+
+for (const b of document.querySelectorAll('[data-ia]')) b.onclick = () => {
+  const c = $('cours').value.trim();
+  if (c.length < 30) { dire('Colle d’abord une partie de ton cours.'); $('cours').focus(); return; }
+  const d = demande(c, $('nb').value);
+  navigator.clipboard.writeText(d).then(() => dire('Demande copiée. Colle-la dans l’IA (Ctrl+V), puis copie sa réponse ici.'), () => { $('rep').value = d; $('rep').select(); dire('Copie ce texte dans l’IA, puis remplace-le par sa réponse.'); });
+  if (b.dataset.ia) window.open(b.dataset.ia, '_blank', 'noopener');
+};
+$('ajouter').onclick = () => {
+  if ($('rep').value.includes('<cours>')) return dire('C’est la demande. Colle plutôt la réponse de l’IA.');
+  const l = lire($('rep').value);
+  if (!l.length) return dire('Aucune carte trouvée. Chaque carte a une ligne « Q: » et une ligne « R: ».');
+  const n = ajouter(l.map(c => ({ ...c, n: 0, d: jour() })));
+  $('rep').value = ''; dire(n ? `${n} carte${n > 1 ? 's ajoutées' : ' ajoutée'}.` : 'Tu as déjà ces cartes.');
+};
+$('sauver').onclick = () => { const a = mk('a', { href: URL.createObjectURL(new Blob([JSON.stringify(cartes, null, 2)], { type: 'application/json' })), download: 'mes-cartes.json' }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
+$('ouvrir').onclick = () => $('fichier').click();
+$('fichier').onchange = async ev => { const f = ev.target.files[0]; ev.target.value = ''; if (!f) return; try { const l = JSON.parse(await f.text()); if (!Array.isArray(l) || !l.every(valide)) throw 0; dire(`${ajouter(l.map(({ q, r, n, d }) => ({ q, r, n, d })))} carte(s) ajoutée(s).`); } catch (e) { dire('Ce fichier ne contient pas de cartes valides.'); } };
+try { const l = JSON.parse(localStorage.getItem(CLE)); if (Array.isArray(l)) cartes = l.filter(valide); } catch (e) { /* rien d'enregistré */ }
+preparer(); jeu(); liste();
+</script>
+</body>
+</html>
